@@ -60,11 +60,12 @@ function handleRequest(e) {
     try {
       email = verifyIdToken_(idToken);
     } catch (idErr) {
+      var errMsg = (idErr && idErr.message) ? idErr.message : "Expired or invalid Google token.";
       return jsonResponse({
         status: "Forbidden",
         success: false,
-        message: "Expired or invalid Google token.",
-        error: "Expired or invalid Google token."
+        message: errMsg,
+        error: errMsg
       }, 403);
     }
 
@@ -406,6 +407,15 @@ function verifyIdToken_(idToken) {
     throw new Error("Could not verify Google account email.");
   }
   return data.email.toLowerCase().trim();
+}
+
+/**
+ * Run this once manually from the Apps Script editor to grant
+ * the external_request (UrlFetchApp) OAuth permission if prompted.
+ */
+function authorizeExternalRequests() {
+  var res = UrlFetchApp.fetch("https://oauth2.googleapis.com/tokeninfo", { muteHttpExceptions: true });
+  Logger.log("UrlFetchApp authorized. Status: " + res.getResponseCode());
 }
 
 /**
