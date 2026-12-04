@@ -97,7 +97,8 @@ function handleRequest(e) {
       }, 500);
     }
 
-    var rosterData = rosterSheet.getDataRange().getValues();
+    var portalCache = loadPortalCache_();
+    var rosterData = getSheetValuesCached_(rosterSheet, portalCache);
 
     // 2. Staff Roster & Site Scope Verification BEFORE touching assessment data tabs
     var userAccess = getUserAccess(email, rosterData, usersSheet);
@@ -162,7 +163,7 @@ function handleRequest(e) {
     // Only query SBAC tab after token & authorization checks have passed
     var sbacSheet = ss.getSheetByName("SBAC");
     if (sbacSheet) {
-      var sbacData = sbacSheet.getDataRange().getValues();
+      var sbacData = getSheetValuesCached_(sbacSheet, portalCache);
       if (sbacData.length > 1) {
         var sbacHeaders = sbacData[0].map(function(h) { return String(h).trim().toLowerCase(); });
 
@@ -280,7 +281,7 @@ function handleRequest(e) {
       }
       if (!sheet) return;
 
-      var pData = sheet.getDataRange().getValues();
+      var pData = getSheetValuesCached_(sheet);
       if (pData.length < 2) return;
 
       // Identify header indexes with flexible matching (matches "ID Number", "Student ID", "ID", etc.)
@@ -582,7 +583,7 @@ function getUserAccess(email, rosterData, usersSheet) {
   }
 
   if (usersSheet) {
-    var uData = usersSheet.getDataRange().getValues();
+    var uData = getSheetValuesCached_(usersSheet);
     for (var k = 1; k < uData.length; k++) {
       var uName = String(uData[k][0] || "").trim();
       var uEmail = String(uData[k][1] || "").trim().toLowerCase();
@@ -650,4 +651,77 @@ function jsonResponse(data, statusCode) {
   var output = ContentService.createTextOutput(JSON.stringify(data));
   output.setMimeType(ContentService.MimeType.JSON);
   return output;
+}
+
+// ==========================================
+// NIGHTLY DRIVE JSON CACHE (Folder: 1EQP3lEgCHzYldD9TPqaBOWkH7KA5CVSf)
+// ==========================================
+var CACHE_FOLDER_ID = '1EQP3lEgCHzYldD9TPqaBOWkH7KA5CVSf';
+var CACHE_PROP_KEY = 'SBAC_PORTAL_CACHE_FILE_ID';
+var CACHE_FILE_NAME = 'sbac_portal_cache.json';
+var _inMemoryPortalCache = null;
+
+function loadPortalCache_() {
+  if (_inMemoryPortalCache !== null) return _inMemoryPortalCache;
+  try {
+    var fileId = PropertiesService.getScriptProperties().getProperty(CACHE_PROP_KEY);
+    if (!fileId) {
+      _inMemoryPortalCache = false;
+      return null;
+    }
+    var text = DriveApp.getFileById(fileId).getBlob().getDataAsString();
+    var parsed = text ? JSON.parse(text) : null;
+    _inMemoryPortalCache = (parsed && parsed.sheets) ? parsed : false;
+    return _inMemoryPortalCache || null;
+  } catch (e) {
+    _inMemoryPortalCache = false;
+    return null;
+  }
+}
+
+function getSheetValuesCached_(sheetObj, portalCache) {
+  if (!sheetObj) return [];
+  var cache = portalCache || loadPortalCache_();
+  var name = sheetObj.getName();
+  if (cache && cache.sheets && Array.isArray(cache.sheets[name])) {
+    return cache.sheets[name];
+  }
+  return sheetObj.getDataRange().getValues();
+}
+
+function rebuildStaticCache() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var folder = DriveApp.getFolderById(CACHE_FOLDER_ID);
+  var props = PropertiesService.getScriptProperties();
+  var tz = Session.getScriptTimeZone();
+  var sheetsMap = {};
+
+  ss.getSheets().forEach(function(sh) {
+    var values = sh.getDataRange().getValues();
+    sheetsMap[sh.getName()] = values.map(function(row) {
+      return row.map(function(cell) {
+        return cell instanceof Date ? Utilities.formatDate(cell, tz, 'MM/dd/yyyy') : cell;
+      });
+    });
+  });
+
+  var jsonStr = JSON.stringify({ updatedAt: new Date().toISOString(), sheets: sheetsMap });
+  var existingId = props.getProperty(CACHE_PROP_KEY);
+  if (existingId) {
+    try {
+      DriveApp.getFileById(existingId).setContent(jsonStr);
+      return;
+    } catch (e) {
+      // Recreate below if missing
+    }
+  }
+  var files = folder.getFilesByName(CACHE_FILE_NAME);
+  if (files.hasNext()) {
+    var f = files.next();
+    f.setContent(jsonStr);
+    props.setProperty(CACHE_PROP_KEY, f.getId());
+    return;
+  }
+  var created = folder.createFile(CACHE_FILE_NAME, jsonStr, MimeType.PLAIN_TEXT);
+  props.setProperty(CACHE_PROP_KEY, created.getId());
 }
